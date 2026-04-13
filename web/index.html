@@ -433,7 +433,7 @@
             The <strong>blue route</strong> is the pollution-aware shortest path computed by Dijkstra's algorithm.<br><br>
             <strong>Green</strong> = Low AQI (clean) → <strong>Red</strong> = High AQI (polluted)<br><br>
             <strong>Click</strong> anywhere on the map to select custom <strong>Start</strong> and <strong>End</strong> points.<br>
-            The <strong>dashed green route</strong> shows the absolute cleanest path available.
+            The <strong>dashed gray route</strong> shows the absolute shortest path available.
         </div>
     </div>
 
@@ -515,7 +515,7 @@
 
         const nodeLayer = L.layerGroup().addTo(map);
         const edgeLayer = L.layerGroup().addTo(map);
-        const cleanestRouteLayer = L.layerGroup().addTo(map);
+        const shortestRouteLayer = L.layerGroup().addTo(map);
         const routeLayer = L.layerGroup().addTo(map);
 
         // ══════════════════════════════════════════════════════════════
@@ -618,18 +618,18 @@
             }
         }
 
-        function renderRoute(pathData, autoFit = false, isCleanest = false) {
-            const targetLayer = isCleanest ? cleanestRouteLayer : routeLayer;
+        function renderRoute(pathData, autoFit = false, isShortest = false) {
+            const targetLayer = isShortest ? shortestRouteLayer : routeLayer;
             targetLayer.clearLayers();
             
             if (!pathData || !pathData.path || pathData.path.length === 0) return;
 
-            const color = isCleanest ? '#28a745' : '#4c9aff';
-            const weight = isCleanest ? 4.5 : 3.5;
-            const opacity = isCleanest ? 0.7 : 0.9;
-            const dashArray = isCleanest ? '6, 12' : null;
+            const color = isShortest ? '#9ca3af' : '#4c9aff';
+            const weight = isShortest ? 4.5 : 3.5;
+            const opacity = isShortest ? 0.7 : 0.9;
+            const dashArray = isShortest ? '6, 12' : null;
 
-            if (!isCleanest) {
+            if (!isShortest) {
                 // Route polyline with glow effect for active route
                 const routeGlow = L.polyline(pathData.path, {
                     color: color,
@@ -651,7 +651,7 @@
             });
             targetLayer.addLayer(routeLine);
 
-            if (!isCleanest) {
+            if (!isShortest) {
                 // Start marker
                 const startCoord = pathData.path[0];
                 const startIcon = L.divIcon({
@@ -672,12 +672,12 @@
             }
 
             // Fit map to route bounds
-            if (autoFit && !isCleanest) {
+            if (autoFit && !isShortest) {
                 map.fitBounds(routeLine.getBounds().pad(0.15));
             }
 
             // Update stats (only for active route)
-            if (!isCleanest) {
+            if (!isShortest) {
                 document.getElementById('statDistance').textContent = pathData.totalDistanceKm.toFixed(2) + ' km';
                 document.getElementById('statAqi').textContent = Math.round(pathData.totalAqiExposure);
                 document.getElementById('statPathNodes').textContent = pathData.nodeCount;
@@ -704,13 +704,13 @@
                 userEnd = null;
                 if (clickStartMarker) routeLayer.removeLayer(clickStartMarker);
                 if (clickEndMarker) routeLayer.removeLayer(clickEndMarker);
-                cleanestRouteLayer.clearLayers();
+                shortestRouteLayer.clearLayers();
             }
 
             if (!userStart) {
                 userStart = { lat, lon };
                 routeLayer.clearLayers();
-                cleanestRouteLayer.clearLayers();
+                shortestRouteLayer.clearLayers();
                 document.getElementById('statDistance').textContent = '—';
                 document.getElementById('statAqi').textContent = '—';
                 document.getElementById('statPathNodes').textContent = '—';
@@ -749,12 +749,12 @@
                         routeLayer.clearLayers();
                     }
 
-                    // Fetch cleanest upper-bound route
-                    const cleanestRes = await fetch(`/api/cleanest-route?startLat=${userStart.lat}&startLon=${userStart.lon}&endLat=${userEnd.lat}&endLon=${userEnd.lon}`);
-                    if (cleanestRes.ok) {
-                        const cleanestData = await cleanestRes.json();
-                        if (cleanestData && !cleanestData.error) {
-                            renderRoute(cleanestData, false, true);
+                    // Fetch shortest lower-bound route
+                    const shortestRes = await fetch(`/api/shortest-route?startLat=${userStart.lat}&startLon=${userStart.lon}&endLat=${userEnd.lat}&endLon=${userEnd.lon}`);
+                    if (shortestRes.ok) {
+                        const shortestData = await shortestRes.json();
+                        if (shortestData && !shortestData.error) {
+                            renderRoute(shortestData, false, true);
                         }
                     }
                 } catch (err) {
