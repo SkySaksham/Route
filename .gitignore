@@ -1,0 +1,13 @@
+# Ignore large data files
+data/*.osm
+
+# Python (if applicable)
+__pycache__/
+*.pyc
+
+# Node (if applicable)
+node_modules/
+
+# OS files
+.DS_Store
+Thumbs.db
