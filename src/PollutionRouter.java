@@ -58,13 +58,30 @@ public class PollutionRouter {
     /** Represents a weighted edge with full road geometry. */
     static class Edge {
         long targetId;
-        double weight;
+        double distance;
+        double aqi;
         List<double[]> geometry; // Full road geometry: list of [lat, lon]
 
-        Edge(long targetId, double weight, List<double[]> geometry) {
+        Edge(long targetId, double distance, double aqi, List<double[]> geometry) {
             this.targetId = targetId;
-            this.weight = weight;
+            this.distance = distance;
+            this.aqi = aqi;
             this.geometry = geometry;
+        }
+    }
+
+    /** Path search state for distance-constrained routing */
+    static class State {
+        long nodeId;
+        double totalDistance;
+        double totalAqi;
+        State prev;
+
+        State(long nodeId, double totalDistance, double totalAqi, State prev) {
+            this.nodeId = nodeId;
+            this.totalDistance = totalDistance;
+            this.totalAqi = totalAqi;
+            this.prev = prev;
         }
     }
 
@@ -350,7 +367,6 @@ public class PollutionRouter {
             if (nodeA == null || nodeB == null) continue;
 
             double avgAqi = (nodeA.aqi + nodeB.aqi) / 2.0;
-            double weight = (dist * 1000) + avgAqi;
 
             // Forward geometry (A -> B)
             List<double[]> forwardGeo = new ArrayList<>(geo);
@@ -359,8 +375,8 @@ public class PollutionRouter {
             List<double[]> reverseGeo = new ArrayList<>(geo);
             Collections.reverse(reverseGeo);
 
-            nodeA.neighbors.add(new Edge(idB, weight, forwardGeo));
-            nodeB.neighbors.add(new Edge(idA, weight, reverseGeo));
+            nodeA.neighbors.add(new Edge(idB, dist, avgAqi, forwardGeo));
+            nodeB.neighbors.add(new Edge(idA, dist, avgAqi, reverseGeo));
             edgeCount++;
         }
 
@@ -382,20 +398,8 @@ public class PollutionRouter {
         System.out.println("  [!!] Isolated nodes: " + isolated);
     }
 
-    // ====================================================================
-    //  STEP 6: DIJKSTRA'S ALGORITHM
-    // ====================================================================
-
-    /**
-     * Compute shortest (least-polluted) path using Dijkstra's algorithm.
-     * Reconstructs the path with full road geometry by concatenating edge geometries.
-     */
-    static PathResult dijkstra(long startId, long endId) {
-        System.out.println("\n-- Dijkstra's Algorithm --");
-        System.out.println("  Start: " + startId + " -> End: " + endId);
-
+    static double findShortestDistance(long startId, long endId) {
         Map<Long, Double> dist = new HashMap<>();
-        Map<Long, Long> prev = new HashMap<>();
         PriorityQueue<double[]> pq = new PriorityQueue<>(Comparator.comparingDouble(a -> a[0]));
 
         for (Long nid : graphNodes.keySet()) {
@@ -404,68 +408,135 @@ public class PollutionRouter {
         dist.put(startId, 0.0);
         pq.add(new double[]{0.0, startId});
 
-        int visited = 0;
-
         while (!pq.isEmpty()) {
             double[] curr = pq.poll();
             double currDist = curr[0];
             long currId = (long) curr[1];
 
             if (currDist > dist.getOrDefault(currId, Double.MAX_VALUE)) continue;
-            visited++;
-
-            if (currId == endId) break;
+            if (currId == endId) return currDist;
 
             GeoNode node = graphNodes.get(currId);
             if (node == null) continue;
 
             for (Edge edge : node.neighbors) {
-                double newDist = currDist + edge.weight;
+                double newDist = currDist + edge.distance;
                 if (newDist < dist.getOrDefault(edge.targetId, Double.MAX_VALUE)) {
                     dist.put(edge.targetId, newDist);
-                    prev.put(edge.targetId, currId);
                     pq.add(new double[]{newDist, edge.targetId});
                 }
             }
         }
+        return -1.0;
+    }
 
-        System.out.println("  [OK] Visited " + visited + " nodes");
+    static State findConstrainedOptimalPath(long startId, long endId, double maxDistance) {
+        PriorityQueue<State> pq = new PriorityQueue<>(Comparator.comparingDouble(a -> a.totalAqi));
+        Map<Long, List<double[]>> paretoFronts = new HashMap<>();
 
-        PathResult result = new PathResult();
-        if (!prev.containsKey(endId) && startId != endId) {
-            System.out.println("  [FAIL] No path found!");
-            return result;
-        }
-
-        // Reconstruct node path
-        LinkedList<Long> nodePath = new LinkedList<>();
-        long current = endId;
-        while (current != startId) {
-            nodePath.addFirst(current);
-            Long p = prev.get(current);
-            if (p == null) {
-                System.out.println("  [FAIL] Path reconstruction failed!");
-                return result;
+        pq.add(new State(startId, 0.0, 0.0, null));
+        
+        int visited = 0;
+        while (!pq.isEmpty()) {
+            State curr = pq.poll();
+            
+            // Pareto dominance check to prune paths
+            boolean dominated = false;
+            List<double[]> front = paretoFronts.computeIfAbsent(curr.nodeId, k -> new ArrayList<>());
+            for (double[] pt : front) {
+                // Since PriorityQueue is ordered by AQI, previously visited states 
+                // at this node MUST have <= AQI. So if an existing state's distance 
+                // is <= curr.totalDistance, curr is strictly dominated.
+                if (pt[0] <= curr.totalDistance) {
+                    dominated = true;
+                    break;
+                }
             }
-            current = p;
+            if (dominated) continue;
+            
+            front.add(new double[]{curr.totalDistance, curr.totalAqi});
+            visited++;
+            
+            if (curr.nodeId == endId) {
+                System.out.println("  [OK] Visited " + visited + " Pareto-optimal states");
+                return curr;
+            }
+            
+            GeoNode node = graphNodes.get(curr.nodeId);
+            if (node == null) continue;
+            
+            for (Edge edge : node.neighbors) {
+                double newDist = curr.totalDistance + edge.distance;
+                if (newDist <= maxDistance) {
+                    double newAqi = curr.totalAqi + edge.aqi;
+                    pq.add(new State(edge.targetId, newDist, newAqi, curr));
+                }
+            }
         }
-        nodePath.addFirst(startId);
+        return null;
+    }
+
+    static State calculateCleanestPath(long startId, long endId) {
+        System.out.println("\n-- Dijkstra's Algorithm (Absolute Cleanest Path) --");
+        System.out.println("  Start: " + startId + " -> End: " + endId);
+        
+        PriorityQueue<State> pq = new PriorityQueue<>(Comparator.comparingDouble(a -> a.totalAqi));
+        Map<Long, Double> bestAqi = new HashMap<>();
+
+        for (Long nid : graphNodes.keySet()) {
+            bestAqi.put(nid, Double.MAX_VALUE);
+        }
+        bestAqi.put(startId, 0.0);
+        pq.add(new State(startId, 0.0, 0.0, null));
+        
+        int visited = 0;
+        while (!pq.isEmpty()) {
+            State curr = pq.poll();
+            if (curr.totalAqi > bestAqi.getOrDefault(curr.nodeId, Double.MAX_VALUE)) continue;
+            visited++;
+            
+            if (curr.nodeId == endId) {
+                System.out.println("  [OK] Visited " + visited + " nodes for cleanest path");
+                return curr;
+            }
+            
+            GeoNode node = graphNodes.get(curr.nodeId);
+            if (node == null) continue;
+            
+            for (Edge edge : node.neighbors) {
+                double newAqi = curr.totalAqi + edge.aqi;
+                if (newAqi < bestAqi.getOrDefault(edge.targetId, Double.MAX_VALUE)) {
+                    bestAqi.put(edge.targetId, newAqi);
+                    pq.add(new State(edge.targetId, curr.totalDistance + edge.distance, newAqi, curr));
+                }
+            }
+        }
+        System.out.println("  [FAIL] Cleanest path not found.");
+        return null;
+    }
+
+    static PathResult reconstructPath(State endState) {
+        PathResult result = new PathResult();
+        if (endState == null) return result;
+
+        LinkedList<Long> nodePath = new LinkedList<>();
+        State current = endState;
+        while (current != null) {
+            nodePath.addFirst(current.nodeId);
+            current = current.prev;
+        }
 
         result.pathNodeIds = new ArrayList<>(nodePath);
         result.nodeCount = nodePath.size();
-
-        // Build full road-following geometry by concatenating edge geometries
-        double totalDist = 0;
-        double totalAqi = 0;
+        result.totalDistance = endState.totalDistance;
+        result.totalAqiExposure = endState.totalAqi;
 
         for (int i = 0; i < nodePath.size(); i++) {
             long nid = nodePath.get(i);
             GeoNode node = graphNodes.get(nid);
-            totalAqi += node.aqi;
 
             if (i < nodePath.size() - 1) {
                 long nextId = nodePath.get(i + 1);
-                // Find the edge from nid to nextId
                 Edge edgeToNext = null;
                 for (Edge e : node.neighbors) {
                     if (e.targetId == nextId) {
@@ -475,39 +546,53 @@ public class PollutionRouter {
                 }
 
                 if (edgeToNext != null && edgeToNext.geometry != null) {
-                    // Add geometry points (skip first point for i > 0 to avoid duplicates)
                     int startIdx = (i == 0) ? 0 : 1;
                     for (int j = startIdx; j < edgeToNext.geometry.size(); j++) {
                         result.pathCoords.add(edgeToNext.geometry.get(j));
                     }
-                    // Calculate actual road distance along geometry
-                    for (int j = 1; j < edgeToNext.geometry.size(); j++) {
-                        totalDist += haversine(
-                            edgeToNext.geometry.get(j - 1)[0], edgeToNext.geometry.get(j - 1)[1],
-                            edgeToNext.geometry.get(j)[0], edgeToNext.geometry.get(j)[1]);
-                    }
                 } else {
-                    // Fallback: straight line if no geometry found
                     GeoNode nextNode = graphNodes.get(nextId);
                     if (i == 0) {
                         result.pathCoords.add(new double[]{node.lat, node.lon});
                     }
                     result.pathCoords.add(new double[]{nextNode.lat, nextNode.lon});
-                    totalDist += haversine(node.lat, node.lon, nextNode.lat, nextNode.lon);
                 }
             } else if (nodePath.size() == 1) {
                 result.pathCoords.add(new double[]{node.lat, node.lon});
             }
         }
+        return result;
+    }
 
-        result.totalDistance = totalDist;
-        result.totalAqiExposure = totalAqi;
+    /**
+     * Compute distance-constrained (least-polluted) path.
+     * Uses two-pass: shortest distance, then constrained search.
+     */
+    static PathResult dijkstra(long startId, long endId, double extraKm) {
+        System.out.println("\n-- Dijkstra's Algorithm (Distance-Constrained) --");
+        System.out.println("  Start: " + startId + " -> End: " + endId);
 
-        System.out.println("  [OK] Path found: " + result.nodeCount + " graph nodes");
-        System.out.println("  [OK] Full geometry: " + result.pathCoords.size() + " coordinate points");
-        System.out.println("  [OK] Total distance: " + String.format("%.2f", result.totalDistance) + " km");
-        System.out.println("  [OK] Total AQI exposure: " + String.format("%.0f", result.totalAqiExposure));
+        double shortestDist = findShortestDistance(startId, endId);
+        if (shortestDist < 0) {
+            System.out.println("  [FAIL] No path found!");
+            return new PathResult();
+        }
 
+        double maxDist = shortestDist + extraKm;
+        System.out.println("  [OK] Absolute shortest dist: " + String.format(Locale.US, "%.2f", shortestDist) + " km");
+        System.out.println("  [OK] Max allowed dist:       " + String.format(Locale.US, "%.2f", maxDist) + " km (+" + extraKm + " allowance)");
+
+        State bestEndState = findConstrainedOptimalPath(startId, endId, maxDist);
+        PathResult result = reconstructPath(bestEndState);
+        if (result.nodeCount == 0) {
+            System.out.println("  [FAIL] Path reconstruction failed!");
+        } else {
+            System.out.println("  [OK] Path found: " + result.nodeCount + " graph nodes");
+            System.out.println("  [OK] Full geometry: " + result.pathCoords.size() + " coordinate points");
+            System.out.println("  [OK] Total distance: " + String.format(Locale.US, "%.2f", result.totalDistance) + " km");
+            System.out.println("  [OK] Total AQI exposure: " + String.format(Locale.US, "%.0f", result.totalAqiExposure));
+        }
+        
         return result;
     }
 
@@ -585,7 +670,8 @@ public class PollutionRouter {
 
                 sb.append("    {\"from\": ").append(node.id)
                   .append(", \"to\": ").append(e.targetId)
-                  .append(", \"weight\": ").append(String.format("%.2f", e.weight));
+                  .append(", \"distance\": ").append(String.format(Locale.US, "%.3f", e.distance))
+                  .append(", \"aqi\": ").append(String.format(Locale.US, "%.1f", e.aqi));
 
                 // Write geometry array
                 sb.append(", \"geo\": [");
@@ -668,7 +754,7 @@ public class PollutionRouter {
         // Compute a default route and export it mostly for initial page load check
         long startId = findNearestConnectedNode(28.50, 77.00);
         long endId = findNearestConnectedNode(28.70, 77.30);
-        PathResult result = dijkstra(startId, endId);
+        PathResult result = dijkstra(startId, endId, 0.0);
         if (result.nodeCount > 0) exportPathJson(result, "output/path.json");
 
         System.out.println("\n-- Starting HTTP API Server --");
@@ -727,11 +813,16 @@ public class PollutionRouter {
 
                     long sNode = findNearestConnectedNode(slat, slon);
                     long eNode = findNearestConnectedNode(elat, elon);
+                    
+                    double extraKm = 0.0;
+                    if (params.containsKey("extraKm")) {
+                        try { extraKm = Double.parseDouble(params.get("extraKm")); } catch (Exception ignore) {}
+                    }
 
                     if (sNode == -1 || eNode == -1) {
                         response = "{\"error\": \"Could not map coordinates to network nodes\"}";
                     } else {
-                        PathResult computed = dijkstra(sNode, eNode);
+                        PathResult computed = dijkstra(sNode, eNode, extraKm);
                         response = pathToJsonString(computed);
                     }
                 } catch (Exception e) {
@@ -747,7 +838,48 @@ public class PollutionRouter {
             }
         });
 
-        server.setExecutor(null); // creates a default executor
+        server.createContext("/api/cleanest-route", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                String query = exchange.getRequestURI().getQuery();
+                if (query == null) query = "";
+                Map<String, String> params = new HashMap<>();
+                for (String param : query.split("&")) {
+                    String[] pair = param.split("=");
+                    if (pair.length > 1) params.put(pair[0], pair[1]);
+                }
+
+                String response;
+                try {
+                    double slat = Double.parseDouble(params.get("startLat"));
+                    double slon = Double.parseDouble(params.get("startLon"));
+                    double elat = Double.parseDouble(params.get("endLat"));
+                    double elon = Double.parseDouble(params.get("endLon"));
+
+                    long sNode = findNearestConnectedNode(slat, slon);
+                    long eNode = findNearestConnectedNode(elat, elon);
+
+                    if (sNode == -1 || eNode == -1) {
+                        response = "{\"error\": \"Could not map coordinates to network nodes\"}";
+                    } else {
+                        State cleanest = calculateCleanestPath(sNode, eNode);
+                        PathResult computed = reconstructPath(cleanest);
+                        response = pathToJsonString(computed);
+                    }
+                } catch (Exception e) {
+                    response = "{\"error\": \"Invalid parameters: " + e.getMessage() + "\"}";
+                }
+
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                byte[] bytes = response.getBytes();
+                exchange.sendResponseHeaders(200, bytes.length);
+                OutputStream os = exchange.getResponseBody();
+                os.write(bytes);
+                os.close();
+            }
+        });
+
+        server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool());
         server.start();
         
         System.out.println("==============================================");

@@ -416,13 +416,24 @@
                     <span class="toggle-slider"></span>
                 </label>
             </div>
+            <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);">
+                <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                    <span class="toggle-label">Distance Allowance</span>
+                    <span id="extraKmValue" style="font-size: 13px; font-weight: 600; color: var(--accent-blue);">0.0 km</span>
+                </div>
+                <input type="range" id="extraKmSlider" min="0" max="15" step="0.5" value="0" style="width: 100%;">
+                <div style="font-size: 10px; color: var(--text-muted); margin-top: 4px;">
+                    Extra distance allowed above the absolute shortest path to bypass pollution.
+                </div>
+            </div>
         </div>
         <div class="instruction-text">
             <strong>📍 How to use:</strong><br>
             The map shows the reduced road network with AQI-colored nodes. 
             The <strong>blue route</strong> is the pollution-aware shortest path computed by Dijkstra's algorithm.<br><br>
             <strong>Green</strong> = Low AQI (clean) → <strong>Red</strong> = High AQI (polluted)<br><br>
-            <strong>Click</strong> anywhere on the map to select custom <strong>Start</strong> and <strong>End</strong> points.
+            <strong>Click</strong> anywhere on the map to select custom <strong>Start</strong> and <strong>End</strong> points.<br>
+            The <strong>dashed green route</strong> shows the absolute cleanest path available.
         </div>
     </div>
 
@@ -504,6 +515,7 @@
 
         const nodeLayer = L.layerGroup().addTo(map);
         const edgeLayer = L.layerGroup().addTo(map);
+        const cleanestRouteLayer = L.layerGroup().addTo(map);
         const routeLayer = L.layerGroup().addTo(map);
 
         // ══════════════════════════════════════════════════════════════
@@ -583,7 +595,7 @@
 
                 // ── Render route ──
                 if (pathData && pathData.path && pathData.path.length > 0) {
-                    renderRoute(pathData, true);
+                    renderRoute(pathData, true, false);
                 } else {
                     // Fit to graph bounds if no initial route
                     const bounds = L.latLngBounds(
@@ -606,63 +618,70 @@
             }
         }
 
-        function renderRoute(pathData, autoFit = false) {
-            routeLayer.clearLayers();
+        function renderRoute(pathData, autoFit = false, isCleanest = false) {
+            const targetLayer = isCleanest ? cleanestRouteLayer : routeLayer;
+            targetLayer.clearLayers();
             
             if (!pathData || !pathData.path || pathData.path.length === 0) return;
 
-            // Route polyline with glow effect
-            const routeGlow = L.polyline(pathData.path, {
-                color: '#4c9aff',
-                weight: 8,
-                opacity: 0.25,
-                lineCap: 'round',
-                lineJoin: 'round'
-            });
-            routeLayer.addLayer(routeGlow);
+            const color = isCleanest ? '#28a745' : '#4c9aff';
+            const weight = isCleanest ? 4.5 : 3.5;
+            const opacity = isCleanest ? 0.7 : 0.9;
+            const dashArray = isCleanest ? '6, 12' : null;
+
+            if (!isCleanest) {
+                // Route polyline with glow effect for active route
+                const routeGlow = L.polyline(pathData.path, {
+                    color: color,
+                    weight: 8,
+                    opacity: 0.25,
+                    lineCap: 'round',
+                    lineJoin: 'round'
+                });
+                targetLayer.addLayer(routeGlow);
+            }
 
             const routeLine = L.polyline(pathData.path, {
-                color: '#4c9aff',
-                weight: 3.5,
-                opacity: 0.9,
+                color: color,
+                weight: weight,
+                opacity: opacity,
                 lineCap: 'round',
-                lineJoin: 'round'
+                lineJoin: 'round',
+                dashArray: dashArray
             });
-            routeLayer.addLayer(routeLine);
+            targetLayer.addLayer(routeLine);
 
-            // Start marker
-            const startCoord = pathData.path[0];
-            const startIcon = L.divIcon({
-                className: 'start-marker-icon',
-                html: 'S',
-                iconSize: [28, 28],
-                iconAnchor: [14, 14]
-            });
-            const startMarker = L.marker(startCoord, { icon: startIcon });
-            startMarker.bindTooltip('Start', { className: 'aqi-tooltip', direction: 'top', offset: [0, -18] });
-            routeLayer.addLayer(startMarker);
+            if (!isCleanest) {
+                // Start marker
+                const startCoord = pathData.path[0];
+                const startIcon = L.divIcon({
+                    className: 'start-marker-icon', html: 'S', iconSize: [28, 28], iconAnchor: [14, 14]
+                });
+                const startMarker = L.marker(startCoord, { icon: startIcon });
+                startMarker.bindTooltip('Start', { className: 'aqi-tooltip', direction: 'top', offset: [0, -18] });
+                targetLayer.addLayer(startMarker);
 
-            // End marker
-            const endCoord = pathData.path[pathData.path.length - 1];
-            const endIcon = L.divIcon({
-                className: 'end-marker-icon',
-                html: 'E',
-                iconSize: [28, 28],
-                iconAnchor: [14, 14]
-            });
-            const endMarker = L.marker(endCoord, { icon: endIcon });
-            endMarker.bindTooltip('End', { className: 'aqi-tooltip', direction: 'top', offset: [0, -18] });
-            routeLayer.addLayer(endMarker);
+                // End marker
+                const endCoord = pathData.path[pathData.path.length - 1];
+                const endIcon = L.divIcon({
+                    className: 'end-marker-icon', html: 'E', iconSize: [28, 28], iconAnchor: [14, 14]
+                });
+                const endMarker = L.marker(endCoord, { icon: endIcon });
+                endMarker.bindTooltip('End', { className: 'aqi-tooltip', direction: 'top', offset: [0, -18] });
+                targetLayer.addLayer(endMarker);
+            }
 
             // Fit map to route bounds
-            if (autoFit) {
+            if (autoFit && !isCleanest) {
                 map.fitBounds(routeLine.getBounds().pad(0.15));
             }
 
-            // Update stats
-            document.getElementById('statDistance').textContent = pathData.totalDistanceKm.toFixed(2) + ' km';
-            document.getElementById('statAqi').textContent = Math.round(pathData.totalAqiExposure);
-            document.getElementById('statPathNodes').textContent = pathData.nodeCount;
+            // Update stats (only for active route)
+            if (!isCleanest) {
+                document.getElementById('statDistance').textContent = pathData.totalDistanceKm.toFixed(2) + ' km';
+                document.getElementById('statAqi').textContent = Math.round(pathData.totalAqiExposure);
+                document.getElementById('statPathNodes').textContent = pathData.nodeCount;
+            }
         }
 
         // ══════════════════════════════════════════════════════════════
@@ -685,11 +704,13 @@
                 userEnd = null;
                 if (clickStartMarker) routeLayer.removeLayer(clickStartMarker);
                 if (clickEndMarker) routeLayer.removeLayer(clickEndMarker);
+                cleanestRouteLayer.clearLayers();
             }
 
             if (!userStart) {
                 userStart = { lat, lon };
                 routeLayer.clearLayers();
+                cleanestRouteLayer.clearLayers();
                 document.getElementById('statDistance').textContent = '—';
                 document.getElementById('statAqi').textContent = '—';
                 document.getElementById('statPathNodes').textContent = '—';
@@ -711,18 +732,30 @@
                 const loadingStatus = document.getElementById('loadingStatus');
                 loadingOverlay.classList.remove('hidden');
                 document.querySelector('.loading-text').textContent = 'Calculating Route...';
-                loadingStatus.textContent = 'Running Dijkstra on graph server';
+                
+                const extraKm = document.getElementById('extraKmSlider').value;
+                loadingStatus.textContent = `Running constrained Dijkstra (+${extraKm} km allowance)`;
 
                 try {
-                    const res = await fetch(`/api/route?startLat=${userStart.lat}&startLon=${userStart.lon}&endLat=${userEnd.lat}&endLon=${userEnd.lon}`);
+                    // Fetch active constrained route
+                    const res = await fetch(`/api/route?startLat=${userStart.lat}&startLon=${userStart.lon}&endLat=${userEnd.lat}&endLon=${userEnd.lon}&extraKm=${extraKm}`);
                     if (!res.ok) throw new Error('Failed to fetch route');
                     const pathData = await res.json();
                     
                     if (pathData && !pathData.error) {
-                        renderRoute(pathData, true);
+                        renderRoute(pathData, true, false);
                     } else {
                         alert(pathData.error || 'Path not found');
                         routeLayer.clearLayers();
+                    }
+
+                    // Fetch cleanest upper-bound route
+                    const cleanestRes = await fetch(`/api/cleanest-route?startLat=${userStart.lat}&startLon=${userStart.lon}&endLat=${userEnd.lat}&endLon=${userEnd.lon}`);
+                    if (cleanestRes.ok) {
+                        const cleanestData = await cleanestRes.json();
+                        if (cleanestData && !cleanestData.error) {
+                            renderRoute(cleanestData, false, true);
+                        }
                     }
                 } catch (err) {
                     console.error(err);
@@ -750,6 +783,36 @@
         document.getElementById('toggleRoute').addEventListener('change', (e) => {
             if (e.target.checked) map.addLayer(routeLayer);
             else map.removeLayer(routeLayer);
+        });
+
+        // Sync slider text and refetch on change
+        const extraKmSlider = document.getElementById('extraKmSlider');
+        const extraKmValue = document.getElementById('extraKmValue');
+        extraKmSlider.addEventListener('input', (e) => {
+            extraKmValue.textContent = parseFloat(e.target.value).toFixed(1) + ' km';
+        });
+        
+        extraKmSlider.addEventListener('change', async (e) => {
+            if (!userStart || !userEnd) return;
+            const extraKm = parseFloat(e.target.value).toFixed(1);
+            
+            const loadingOverlay = document.getElementById('loadingOverlay');
+            loadingOverlay.classList.remove('hidden');
+            document.querySelector('.loading-text').textContent = 'Recalculating...';
+            
+            try {
+                const res = await fetch(`/api/route?startLat=${userStart.lat}&startLon=${userStart.lon}&endLat=${userEnd.lat}&endLon=${userEnd.lon}&extraKm=${extraKm}`);
+                if (!res.ok) throw new Error('Failed to fetch route');
+                const pathData = await res.json();
+                
+                if (pathData && !pathData.error) {
+                    renderRoute(pathData, false, false); // Don't autoFit on slider change
+                }
+            } catch (err) {
+                console.error(err);
+            } finally {
+                loadingOverlay.classList.add('hidden');
+            }
         });
 
         // ══════════════════════════════════════════════════════════════
