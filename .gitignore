@@ -1,13 +1,56 @@
-# Ignore large data files
-data/*.osm
+# =========================
 
-# Python (if applicable)
-__pycache__/
-*.pyc
+# ROOT (Frontend - Vite/Node)
 
-# Node (if applicable)
+# =========================
+
 node_modules/
+dist/
+.env
+.env.*
+*.log
 
-# OS files
+# Optional cache folders
+
+.vite/
+.cache/
+
+# =========================
+
+# Backend (Java + Maven)
+
+# =========================
+
+Backend/target/
+Backend/*.log
+
+# Ignore runtime/output data (keep if needed)
+
+Backend/output/
+Backend/data/
+
+# Maven wrapper (keep or ignore depending on team)
+
+# If working solo, you can ignore logs only
+
+Backend/.mvn/wrapper/maven-wrapper.jar
+
+# =========================
+
+# OS / Editor
+
+# =========================
+
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
+
+# =========================
+
+# Misc
+
+# =========================
+
+*.tmp
+*.swp
