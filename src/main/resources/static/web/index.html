@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Delhi Pollution-Aware Routing</title>
+    <meta name="description" content="Interactive map visualizing AQI-weighted shortest paths through Delhi's road network using Dijkstra's algorithm on OpenStreetMap data.">
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        :root {
+            --bg-dark: #0f1117;
+            --bg-card: #1a1d27;
+            --bg-card-hover: #22263380;
+            --border: #2a2e3a;
+            --text-primary: #e8eaed;
+            --text-secondary: #9ba1b0;
+            --text-muted: #666d7d;
+            --accent-blue: #4c9aff;
+            --accent-green: #34d399;
+            --accent-red: #f87171;
+            --accent-yellow: #fbbf24;
+            --accent-purple: #a78bfa;
+            --gradient-brand: linear-gradient(135deg, #4c9aff 0%, #a78bfa 100%);
+            --shadow-lg: 0 20px 40px rgba(0,0,0,0.4);
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-dark);
+            color: var(--text-primary);
+            overflow: hidden;
+            height: 100vh;
+        }
+
+        /* ── MAP ── */
+        #map {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            z-index: 1;
+        }
+
+        /* ── HEADER ── */
+        .header {
+            position: fixed;
+            top: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 1000;
+            background: rgba(15, 17, 23, 0.85);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 12px 28px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            box-shadow: var(--shadow-lg);
+        }
+
+        .header-icon {
+            width: 32px;
+            height: 32px;
+            background: var(--gradient-brand);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 16px;
+        }
+
+        .header h1 {
+            font-size: 16px;
+            font-weight: 600;
+            background: var(--gradient-brand);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .header .subtitle {
+            font-size: 11px;
+            color: var(--text-muted);
+            font-weight: 400;
+        }
+
+        /* ── STATS PANEL ── */
+        .stats-panel {
+            position: fixed;
+            top: 80px;
+            right: 16px;
+            z-index: 1000;
+            background: rgba(15, 17, 23, 0.9);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 20px;
+            width: 280px;
+            box-shadow: var(--shadow-lg);
+        }
+
+        .stats-panel h2 {
+            font-size: 13px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-secondary);
+            margin-bottom: 16px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .stat-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 0;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .stat-row:last-child { border-bottom: none; }
+
+        .stat-label {
+            font-size: 13px;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .stat-value {
+            font-size: 14px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stat-value.distance { color: var(--accent-blue); }
+        .stat-value.aqi { color: var(--accent-red); }
+        .stat-value.nodes { color: var(--accent-green); }
+        .stat-value.edges { color: var(--accent-purple); }
+
+        /* ── AQI LEGEND ── */
+        .legend-panel {
+            position: fixed;
+            bottom: 30px;
+            right: 16px;
+            z-index: 1000;
+            background: rgba(15, 17, 23, 0.9);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 16px 20px;
+            width: 280px;
+            box-shadow: var(--shadow-lg);
+        }
+
+        .legend-panel h3 {
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-secondary);
+            margin-bottom: 12px;
+        }
+
+        .legend-bar {
+            height: 12px;
+            border-radius: 6px;
+            background: linear-gradient(to right, #34d399, #86efac, #fbbf24, #fb923c, #f87171, #dc2626);
+            margin-bottom: 6px;
+        }
+
+        .legend-labels {
+            display: flex;
+            justify-content: space-between;
+            font-size: 10px;
+            color: var(--text-muted);
+        }
+
+        /* ── CONTROLS PANEL ── */
+        .controls-panel {
+            position: fixed;
+            top: 80px;
+            left: 16px;
+            z-index: 1000;
+            background: rgba(15, 17, 23, 0.9);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 20px;
+            width: 300px;
+            box-shadow: var(--shadow-lg);
+        }
+
+        .controls-panel h2 {
+            font-size: 13px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-secondary);
+            margin-bottom: 16px;
+        }
+
+        .toggle-group {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+
+        .toggle-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .toggle-label {
+            font-size: 13px;
+            color: var(--text-primary);
+        }
+
+        /* Toggle switch */
+        .toggle-switch {
+            position: relative;
+            width: 40px;
+            height: 22px;
+            cursor: pointer;
+        }
+
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .toggle-slider {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: var(--border);
+            border-radius: 22px;
+            transition: background 0.3s;
+        }
+
+        .toggle-slider::before {
+            content: '';
+            position: absolute;
+            width: 16px;
+            height: 16px;
+            left: 3px;
+            bottom: 3px;
+            background: white;
+            border-radius: 50%;
+            transition: transform 0.3s;
+        }
+
+        .toggle-switch input:checked + .toggle-slider {
+            background: var(--accent-blue);
+        }
+
+        .toggle-switch input:checked + .toggle-slider::before {
+            transform: translateX(18px);
+        }
+
+        .instruction-text {
+            font-size: 12px;
+            color: var(--text-muted);
+            line-height: 1.6;
+            padding: 12px;
+            background: rgba(76, 154, 255, 0.08);
+            border-radius: 10px;
+            border: 1px solid rgba(76, 154, 255, 0.15);
+        }
+
+        .instruction-text strong {
+            color: var(--accent-blue);
+        }
+
+        /* ── LOADING ── */
+        .loading-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 2000;
+            background: var(--bg-dark);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 24px;
+            transition: opacity 0.5s ease;
+        }
+
+        .loading-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .loading-spinner {
+            width: 48px;
+            height: 48px;
+            border: 3px solid var(--border);
+            border-top-color: var(--accent-blue);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .loading-text {
+            font-size: 14px;
+            color: var(--text-secondary);
+        }
+
+        .loading-subtext {
+            font-size: 12px;
+            color: var(--text-muted);
+        }
+
+        /* ── CUSTOM LEAFLET STYLES ── */
+        .leaflet-container {
+            background: #0f1117 !important;
+        }
+
+        .start-marker-icon, .end-marker-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            font-size: 14px;
+            font-weight: 700;
+            color: white;
+            border: 3px solid white;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+        }
+
+        .start-marker-icon {
+            background: #34d399;
+            width: 28px !important;
+            height: 28px !important;
+        }
+
+        .end-marker-icon {
+            background: #f87171;
+            width: 28px !important;
+            height: 28px !important;
+        }
+
+        /* Tooltip styling */
+        .aqi-tooltip {
+            background: rgba(15, 17, 23, 0.95) !important;
+            border: 1px solid var(--border) !important;
+            color: var(--text-primary) !important;
+            font-family: 'Inter', sans-serif !important;
+            font-size: 12px !important;
+            border-radius: 8px !important;
+            padding: 6px 10px !important;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.4) !important;
+        }
+
+        .aqi-tooltip::before {
+            border-top-color: rgba(15, 17, 23, 0.95) !important;
+        }
+    </style>
+</head>
+<body>
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="loading-spinner"></div>
+        <div class="loading-text">Loading graph data...</div>
+        <div class="loading-subtext" id="loadingStatus">Fetching nodes and edges</div>
+    </div>
+
+    <!-- Header -->
+    <div class="header">
+        <div class="header-icon">🛤️</div>
+        <div>
+            <h1>Delhi Pollution-Aware Router</h1>
+            <div class="subtitle">Dijkstra's Algorithm × AQI-Weighted Road Network</div>
+        </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="controls-panel" id="controlsPanel">
+        <h2>⚙️ Layer Controls</h2>
+        <div class="toggle-group">
+            <div class="toggle-row">
+                <span class="toggle-label">Show Nodes</span>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="toggleNodes" checked>
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
+            <div class="toggle-row">
+                <span class="toggle-label">Show Edges</span>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="toggleEdges" checked>
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
+            <div class="toggle-row">
+                <span class="toggle-label">Show Route</span>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="toggleRoute" checked>
+                    <span class="toggle-slider"></span>
+                </label>
+            </div>
+            <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);">
+                <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                    <span class="toggle-label">Distance Allowance</span>
+                    <span id="extraKmValue" style="font-size: 13px; font-weight: 600; color: var(--accent-blue);">0.0 km</span>
+                </div>
+                <input type="range" id="extraKmSlider" min="0" max="15" step="0.5" value="0" style="width: 100%;">
+                <div style="font-size: 10px; color: var(--text-muted); margin-top: 4px;">
+                    Extra distance allowed above the absolute shortest path to bypass pollution.
+                </div>
+            </div>
+        </div>
+        <div class="instruction-text">
+            <strong>📍 How to use:</strong><br>
+            The map shows the reduced road network with AQI-colored nodes. 
+            The <strong>blue route</strong> is the pollution-aware shortest path computed by Dijkstra's algorithm.<br><br>
+            <strong>Green</strong> = Low AQI (clean) → <strong>Red</strong> = High AQI (polluted)<br><br>
+            <strong>Click</strong> anywhere on the map to select custom <strong>Start</strong> and <strong>End</strong> points.<br>
+            The <strong>dashed gray route</strong> shows the absolute shortest path available.
+        </div>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats-panel" id="statsPanel">
+        <h2>📊 Route Statistics</h2>
+        <div class="stat-row">
+            <span class="stat-label">📏 Distance</span>
+            <span class="stat-value distance" id="statDistance">—</span>
+        </div>
+        <div class="stat-row">
+            <span class="stat-label">🌫️ AQI Exposure</span>
+            <span class="stat-value aqi" id="statAqi">—</span>
+        </div>
+        <div class="stat-row">
+            <span class="stat-label">📍 Path Nodes</span>
+            <span class="stat-value nodes" id="statPathNodes">—</span>
+        </div>
+        <div class="stat-row">
+            <span class="stat-label">🔵 Graph Nodes</span>
+            <span class="stat-value nodes" id="statTotalNodes">—</span>
+        </div>
+        <div class="stat-row">
+            <span class="stat-label">🔗 Graph Edges</span>
+            <span class="stat-value edges" id="statTotalEdges">—</span>
+        </div>
+    </div>
+
+    <!-- AQI Legend -->
+    <div class="legend-panel">
+        <h3>🌈 AQI Scale</h3>
+        <div class="legend-bar"></div>
+        <div class="legend-labels">
+            <span>0 Good</span>
+            <span>50</span>
+            <span>100</span>
+            <span>150</span>
+            <span>200</span>
+            <span>300+ Hazardous</span>
+        </div>
+    </div>
+
+    <!-- Map -->
+    <div id="map"></div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        // ══════════════════════════════════════════════════════════════
+        //  MAP INITIALIZATION
+        // ══════════════════════════════════════════════════════════════
+
+        const map = L.map('map', {
+            center: [28.60, 77.15],
+            zoom: 11,
+            zoomControl: false,
+            attributionControl: false
+        });
+
+        // Dark-themed tile layer
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            attribution: '© OpenStreetMap contributors © CARTO',
+            maxZoom: 19,
+            subdomains: 'abcd'
+        }).addTo(map);
+
+        // Add zoom control to bottom-left
+        L.control.zoom({ position: 'bottomleft' }).addTo(map);
+
+        // Attribution
+        L.control.attribution({ position: 'bottomleft', prefix: false })
+            .addAttribution('© <a href="https://openstreetmap.org">OSM</a> © <a href="https://carto.com">CARTO</a>')
+            .addTo(map);
+
+        // ══════════════════════════════════════════════════════════════
+        //  LAYER GROUPS
+        // ══════════════════════════════════════════════════════════════
+
+        const nodeLayer = L.layerGroup().addTo(map);
+        const edgeLayer = L.layerGroup().addTo(map);
+        const shortestRouteLayer = L.layerGroup().addTo(map);
+        const routeLayer = L.layerGroup().addTo(map);
+
+        // ══════════════════════════════════════════════════════════════
+        //  AQI COLOR MAPPING
+        // ══════════════════════════════════════════════════════════════
+
+        function aqiColor(aqi) {
+            if (aqi <= 50) return '#34d399';        // Good — green
+            if (aqi <= 100) return '#86efac';        // Moderate — light green
+            if (aqi <= 150) return '#fbbf24';        // Unhealthy for sensitive — yellow
+            if (aqi <= 200) return '#fb923c';        // Unhealthy — orange
+            if (aqi <= 300) return '#f87171';        // Very unhealthy — red
+            return '#dc2626';                        // Hazardous — dark red
+        }
+
+        function aqiRadius(aqi) {
+            // Larger radius for higher AQI to make hotspots more visible
+            return 3 + (aqi / 100);
+        }
+
+        // ══════════════════════════════════════════════════════════════
+        //  DATA LOADING & RENDERING
+        // ══════════════════════════════════════════════════════════════
+
+        async function loadAndRender() {
+            const loadingStatus = document.getElementById('loadingStatus');
+
+            try {
+                // Load graph data
+                loadingStatus.textContent = 'Loading graph data...';
+                const graphResp = await fetch('/output/graph.json');
+                if (!graphResp.ok) throw new Error('graph.json not found. Run PollutionRouter first.');
+                const graphData = await graphResp.json();
+
+                // Load path data
+                loadingStatus.textContent = 'Loading route data...';
+                const pathResp = await fetch('/output/path.json');
+                let pathData = null;
+                if (pathResp.ok) {
+                    pathData = await pathResp.json();
+                }
+
+                // ── Render graph nodes ──
+                loadingStatus.textContent = `Rendering ${graphData.nodes.length} nodes...`;
+                await new Promise(r => setTimeout(r, 50)); // Let UI update
+
+                for (const node of graphData.nodes) {
+                    const circle = L.circleMarker([node.lat, node.lon], {
+                        radius: aqiRadius(node.aqi),
+                        fillColor: aqiColor(node.aqi),
+                        fillOpacity: 0.7,
+                        color: aqiColor(node.aqi),
+                        weight: 1,
+                        opacity: 0.9
+                    });
+                    circle.bindTooltip(
+                        `<b>Node ${node.id}</b><br>AQI: ${node.aqi}<br>Lat: ${node.lat.toFixed(5)}<br>Lon: ${node.lon.toFixed(5)}<br>Edges: ${node.edges}`,
+                        { className: 'aqi-tooltip', direction: 'top', offset: [0, -8] }
+                    );
+                    nodeLayer.addLayer(circle);
+                }
+
+                // ── Render graph edges ──
+                loadingStatus.textContent = `Rendering ${graphData.edges.length} edges...`;
+                await new Promise(r => setTimeout(r, 50));
+
+                for (const edge of graphData.edges) {
+                    // Use full road geometry from the geo array
+                    const coords = edge.geo || [[edge.fromLat, edge.fromLon], [edge.toLat, edge.toLon]];
+                    const line = L.polyline(coords, {
+                        color: '#3b4261',
+                        weight: 1.2,
+                        opacity: 0.4
+                    });
+                    edgeLayer.addLayer(line);
+                }
+
+                // ── Render route ──
+                if (pathData && pathData.path && pathData.path.length > 0) {
+                    renderRoute(pathData, true, false);
+                } else {
+                    // Fit to graph bounds if no initial route
+                    const bounds = L.latLngBounds(
+                        [graphData.summary.bounds.minLat, graphData.summary.bounds.minLon],
+                        [graphData.summary.bounds.maxLat, graphData.summary.bounds.maxLon]
+                    );
+                    map.fitBounds(bounds.pad(0.05));
+                }
+
+                // Update graph stats
+                document.getElementById('statTotalNodes').textContent = graphData.summary.totalNodes.toLocaleString();
+                document.getElementById('statTotalEdges').textContent = graphData.summary.totalEdges.toLocaleString();
+
+                // ── Hide loading overlay ──
+                document.getElementById('loadingOverlay').classList.add('hidden');
+
+            } catch (err) {
+                loadingStatus.textContent = '❌ ' + err.message;
+                console.error(err);
+            }
+        }
+
+        function renderRoute(pathData, autoFit = false, isShortest = false) {
+            const targetLayer = isShortest ? shortestRouteLayer : routeLayer;
+            targetLayer.clearLayers();
+            
+            if (!pathData || !pathData.path || pathData.path.length === 0) return;
+
+            const color = isShortest ? '#9ca3af' : '#4c9aff';
+            const weight = isShortest ? 4.5 : 3.5;
+            const opacity = isShortest ? 0.7 : 0.9;
+            const dashArray = isShortest ? '6, 12' : null;
+
+            if (!isShortest) {
+                // Route polyline with glow effect for active route
+                const routeGlow = L.polyline(pathData.path, {
+                    color: color,
+                    weight: 8,
+                    opacity: 0.25,
+                    lineCap: 'round',
+                    lineJoin: 'round'
+                });
+                targetLayer.addLayer(routeGlow);
+            }
+
+            const routeLine = L.polyline(pathData.path, {
+                color: color,
+                weight: weight,
+                opacity: opacity,
+                lineCap: 'round',
+                lineJoin: 'round',
+                dashArray: dashArray
+            });
+            targetLayer.addLayer(routeLine);
+
+            if (!isShortest) {
+                // Start marker
+                const startCoord = pathData.path[0];
+                const startIcon = L.divIcon({
+                    className: 'start-marker-icon', html: 'S', iconSize: [28, 28], iconAnchor: [14, 14]
+                });
+                const startMarker = L.marker(startCoord, { icon: startIcon });
+                startMarker.bindTooltip('Start', { className: 'aqi-tooltip', direction: 'top', offset: [0, -18] });
+                targetLayer.addLayer(startMarker);
+
+                // End marker
+                const endCoord = pathData.path[pathData.path.length - 1];
+                const endIcon = L.divIcon({
+                    className: 'end-marker-icon', html: 'E', iconSize: [28, 28], iconAnchor: [14, 14]
+                });
+                const endMarker = L.marker(endCoord, { icon: endIcon });
+                endMarker.bindTooltip('End', { className: 'aqi-tooltip', direction: 'top', offset: [0, -18] });
+                targetLayer.addLayer(endMarker);
+            }
+
+            // Fit map to route bounds
+            if (autoFit && !isShortest) {
+                map.fitBounds(routeLine.getBounds().pad(0.15));
+            }
+
+            // Update stats (only for active route)
+            if (!isShortest) {
+                document.getElementById('statDistance').textContent = pathData.totalDistanceKm.toFixed(2) + ' km';
+                document.getElementById('statAqi').textContent = Math.round(pathData.totalAqiExposure);
+                document.getElementById('statPathNodes').textContent = pathData.nodeCount;
+            }
+        }
+
+        // ══════════════════════════════════════════════════════════════
+        //  INTERACTIVE ROUTING
+        // ══════════════════════════════════════════════════════════════
+
+        let userStart = null;
+        let userEnd = null;
+        // Keep track of temp click markers
+        let clickStartMarker = null;
+        let clickEndMarker = null;
+
+        map.on('click', async (e) => {
+            const lat = e.latlng.lat;
+            const lon = e.latlng.lng;
+
+            if (userStart && userEnd) {
+                // Reset on third click
+                userStart = null;
+                userEnd = null;
+                if (clickStartMarker) routeLayer.removeLayer(clickStartMarker);
+                if (clickEndMarker) routeLayer.removeLayer(clickEndMarker);
+                shortestRouteLayer.clearLayers();
+            }
+
+            if (!userStart) {
+                userStart = { lat, lon };
+                routeLayer.clearLayers();
+                shortestRouteLayer.clearLayers();
+                document.getElementById('statDistance').textContent = '—';
+                document.getElementById('statAqi').textContent = '—';
+                document.getElementById('statPathNodes').textContent = '—';
+                
+                const startIcon = L.divIcon({
+                    className: 'start-marker-icon', html: 'S', iconSize: [28, 28], iconAnchor: [14, 14]
+                });
+                clickStartMarker = L.marker([lat, lon], { icon: startIcon }).addTo(routeLayer);
+            } else if (!userEnd) {
+                userEnd = { lat, lon };
+                
+                const endIcon = L.divIcon({
+                    className: 'end-marker-icon', html: 'E', iconSize: [28, 28], iconAnchor: [14, 14]
+                });
+                clickEndMarker = L.marker([lat, lon], { icon: endIcon }).addTo(routeLayer);
+
+                // Fetch new route
+                const loadingOverlay = document.getElementById('loadingOverlay');
+                const loadingStatus = document.getElementById('loadingStatus');
+                loadingOverlay.classList.remove('hidden');
+                document.querySelector('.loading-text').textContent = 'Calculating Route...';
+                
+                const extraKm = document.getElementById('extraKmSlider').value;
+                loadingStatus.textContent = `Running constrained Dijkstra (+${extraKm} km allowance)`;
+
+                try {
+                    // Fetch active constrained route
+                    const res = await fetch(`/api/route?startLat=${userStart.lat}&startLon=${userStart.lon}&endLat=${userEnd.lat}&endLon=${userEnd.lon}&extraKm=${extraKm}`);
+                    if (!res.ok) throw new Error('Failed to fetch route');
+                    const pathData = await res.json();
+                    
+                    if (pathData && !pathData.error) {
+                        renderRoute(pathData, true, false);
+                    } else {
+                        alert(pathData.error || 'Path not found');
+                        routeLayer.clearLayers();
+                    }
+
+                    // Fetch shortest lower-bound route
+                    const shortestRes = await fetch(`/api/shortest-route?startLat=${userStart.lat}&startLon=${userStart.lon}&endLat=${userEnd.lat}&endLon=${userEnd.lon}`);
+                    if (shortestRes.ok) {
+                        const shortestData = await shortestRes.json();
+                        if (shortestData && !shortestData.error) {
+                            renderRoute(shortestData, false, true);
+                        }
+                    }
+                } catch (err) {
+                    console.error(err);
+                    alert("Error calculating route");
+                } finally {
+                    loadingOverlay.classList.add('hidden');
+                }
+            }
+        });
+
+        // ══════════════════════════════════════════════════════════════
+        //  LAYER TOGGLE CONTROLS
+        // ══════════════════════════════════════════════════════════════
+
+        document.getElementById('toggleNodes').addEventListener('change', (e) => {
+            if (e.target.checked) map.addLayer(nodeLayer);
+            else map.removeLayer(nodeLayer);
+        });
+
+        document.getElementById('toggleEdges').addEventListener('change', (e) => {
+            if (e.target.checked) map.addLayer(edgeLayer);
+            else map.removeLayer(edgeLayer);
+        });
+
+        document.getElementById('toggleRoute').addEventListener('change', (e) => {
+            if (e.target.checked) map.addLayer(routeLayer);
+            else map.removeLayer(routeLayer);
+        });
+
+        // Sync slider text and refetch on change
+        const extraKmSlider = document.getElementById('extraKmSlider');
+        const extraKmValue = document.getElementById('extraKmValue');
+        extraKmSlider.addEventListener('input', (e) => {
+            extraKmValue.textContent = parseFloat(e.target.value).toFixed(1) + ' km';
+        });
+        
+        extraKmSlider.addEventListener('change', async (e) => {
+            if (!userStart || !userEnd) return;
+            const extraKm = parseFloat(e.target.value).toFixed(1);
+            
+            const loadingOverlay = document.getElementById('loadingOverlay');
+            loadingOverlay.classList.remove('hidden');
+            document.querySelector('.loading-text').textContent = 'Recalculating...';
+            
+            try {
+                const res = await fetch(`/api/route?startLat=${userStart.lat}&startLon=${userStart.lon}&endLat=${userEnd.lat}&endLon=${userEnd.lon}&extraKm=${extraKm}`);
+                if (!res.ok) throw new Error('Failed to fetch route');
+                const pathData = await res.json();
+                
+                if (pathData && !pathData.error) {
+                    renderRoute(pathData, false, false); // Don't autoFit on slider change
+                }
+            } catch (err) {
+                console.error(err);
+            } finally {
+                loadingOverlay.classList.add('hidden');
+            }
+        });
+
+        // ══════════════════════════════════════════════════════════════
+        //  BOOT
+        // ══════════════════════════════════════════════════════════════
+
+        loadAndRender();
+    </script>
+</body>
+</html>

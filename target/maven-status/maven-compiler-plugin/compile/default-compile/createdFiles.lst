@@ -1,0 +1,10 @@
+com\pollutionrouter\controller\RouteController.class
+com\pollutionrouter\PollutionRouterApplication.class
+com\pollutionrouter\service\GraphService$OsmHandler.class
+com\pollutionrouter\service\RoutingEngineService.class
+com\pollutionrouter\model\State.class
+com\pollutionrouter\config\WebMvcConfig.class
+com\pollutionrouter\model\GeoNode.class
+com\pollutionrouter\service\GraphService.class
+com\pollutionrouter\model\Edge.class
+com\pollutionrouter\model\PathResult.class

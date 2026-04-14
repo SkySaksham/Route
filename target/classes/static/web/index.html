@@ -546,13 +546,13 @@
             try {
                 // Load graph data
                 loadingStatus.textContent = 'Loading graph data...';
-                const graphResp = await fetch('../output/graph.json');
+                const graphResp = await fetch('/output/graph.json');
                 if (!graphResp.ok) throw new Error('graph.json not found. Run PollutionRouter first.');
                 const graphData = await graphResp.json();
 
                 // Load path data
                 loadingStatus.textContent = 'Loading route data...';
-                const pathResp = await fetch('../output/path.json');
+                const pathResp = await fetch('/output/path.json');
                 let pathData = null;
                 if (pathResp.ok) {
                     pathData = await pathResp.json();
